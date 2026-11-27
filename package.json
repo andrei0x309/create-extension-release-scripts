@@ -1,0 +1,47 @@
+{
+  "name": "create-extension-release-scripts",
+  "version": "0.1.0",
+  "description": "Scaffold browser-extension release scripts into any project",
+  "type": "module",
+  "bin": {
+    "create-extension-release-scripts": "./dist/create.js"
+  },
+  "files": [
+    "dist",
+    "templates",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "bun run src/create.ts",
+    "build": "bun build src/create.ts --outdir dist --target node",
+    "prepublishOnly": "bun run lint && bun run typecheck && bun run build",
+    "typecheck": "bun tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write ."
+  },
+  "keywords": [
+    "browser-extension",
+    "chrome-extension",
+    "firefox-extension",
+    "webextension",
+    "release",
+    "scaffold",
+    "cli",
+    "bun"
+  ],
+  "author": "andrei0x309",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "bun": ">=1.0.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "bun-types": "^1.4.5",
+    "typescript": "^5.5.0"
+  }
+}
