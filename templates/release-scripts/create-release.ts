@@ -90,29 +90,9 @@ async function createZip(buildDir: string, outputPath: string): Promise<void> {
   console.log(`✔ Created release archive: ${outputPath}`)
 }
 
-async function createGitHubRelease(version: string, assetPaths: string[]): Promise<void> {
-  if (!fs.existsSync(RELEASE_DIR)) fs.mkdirSync(RELEASE_DIR, { recursive: true })
-
-  const changeLogPath = path.join(RELEASE_DIR, `${version}.changelog.md`)
-  const releaseCreationDate = new Date().toISOString()
-  fs.writeFileSync(
-    changeLogPath,
-    `# Latest changes - (${releaseCreationDate})\n\n${await getLastChangeLog()}`,
-  )
-
-  const ghArgs = [
-    'release',
-    'create',
-    `v${version}`,
-    ...assetPaths,
-    '-F',
-    changeLogPath,
-    '--target',
-    RELEASE_BRANCH,
-  ]
-
-  const output = await new Promise<string>((resolve) => {
-    const p = spawn('gh', ghArgs, { shell: true })
+async function runGh(ghArgs: string[]): Promise<{ code: number; output: string }> {
+  return new Promise((resolve, reject) => {
+    const p = spawn('gh', ghArgs, { shell: false })
     let result = ''
     p.stdout.on('data', (data) => {
       result += data.toString()
@@ -120,10 +100,59 @@ async function createGitHubRelease(version: string, assetPaths: string[]): Promi
     p.stderr.on('data', (data) => {
       result += data.toString()
     })
-    p.on('close', () => resolve(result))
+    p.on('error', (err) => reject(err))
+    p.on('close', (code) => resolve({ code: code ?? 1, output: result.trim() }))
   })
+}
 
-  if (output.trim()) console.log(output.trim())
+async function createGitHubRelease(version: string, assetPaths: string[]): Promise<void> {
+  if (!fs.existsSync(RELEASE_DIR)) fs.mkdirSync(RELEASE_DIR, { recursive: true })
+
+  const tag = `v${version}`
+  const changeLogPath = path.join(RELEASE_DIR, `${version}.changelog.md`)
+  const releaseCreationDate = new Date().toISOString()
+  fs.writeFileSync(
+    changeLogPath,
+    `# Latest changes - (${releaseCreationDate})\n\n${await getLastChangeLog()}`,
+  )
+
+  const viewRes = await runGh(['release', 'view', tag])
+  if (viewRes.code !== 0) {
+    const createRes = await runGh([
+      'release',
+      'create',
+      tag,
+      '-F',
+      changeLogPath,
+      '--target',
+      RELEASE_BRANCH,
+    ])
+    if (createRes.output) console.log(createRes.output)
+    if (createRes.code !== 0) {
+      throw new Error(`gh release create failed (exit ${createRes.code}): ${createRes.output}`)
+    }
+  } else {
+    console.log(`ℹ Release ${tag} already exists — uploading assets with --clobber`)
+  }
+
+  // Upload assets separately with retry to avoid GitHub uploads.github.com 404 replication lag
+  const maxAttempts = 3
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const uploadRes = await runGh(['release', 'upload', tag, ...assetPaths, '--clobber'])
+    if (uploadRes.code === 0) {
+      if (uploadRes.output) console.log(uploadRes.output)
+      return
+    }
+    const is404 = uploadRes.output.includes('HTTP 404')
+    if (is404 && attempt < maxAttempts) {
+      console.warn(
+        `⚠ GitHub upload returned 404 (attempt ${attempt}/${maxAttempts}), retrying in 2s...`,
+      )
+      await new Promise((r) => setTimeout(r, 2000))
+      continue
+    }
+    throw new Error(`gh release upload failed (exit ${uploadRes.code}): ${uploadRes.output}`)
+  }
 }
 
 const main = async () => {
@@ -157,7 +186,7 @@ const main = async () => {
         `Neither "${DIST_DIR}" nor "${FIREFOX_DIST_DIR}" found. Run your build first.`,
       )
     }
-    const firefoxZip = path.join(RELEASE_DIR, 'firefox', `${version}.zip`)
+    const firefoxZip = path.join(RELEASE_DIR, 'firefox', `${version}-firefox.zip`)
     await createZip(FIREFOX_DIST_DIR, firefoxZip)
     assets.push(firefoxZip)
   }
